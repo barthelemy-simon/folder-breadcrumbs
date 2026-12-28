@@ -10,26 +10,50 @@ on:
 concurrency:
   group: release
 
+permissions: {}
+
+# Two jobs, so that npm packages never run where a token can write to the repository. Actions are pinned to a commit.
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: main
+          path: main.js
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: main
       - name: Prepare a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(node -p "require('./manifest.json').version")"
-          test "$(node -p "require('./package.json').version")" = "$version" || { echo "::error::package.json has another version"; exit 1; }
+          version="$(jq -r .version manifest.json)"
+          test "$(jq -r .version package.json)" = "$version" || { echo "::error::package.json has another version"; exit 1; }
           if gh release list --limit 200 --json tagName --jq '.[].tagName' | grep -qxF "$version"; then
             echo "Version $version already has a release."
             exit 0
