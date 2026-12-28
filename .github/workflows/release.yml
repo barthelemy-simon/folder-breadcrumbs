@@ -1,0 +1,40 @@
+name: Release
+
+# On every push to main: test and build. If manifest.json's version has no tag yet, also prepare a draft release
+# (a pre-release for a version with a '-', such as 1.0.0-beta.1). Publishing the draft creates the tag.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Prepare a draft release
+        run: |
+          version="$(node -p "require('./manifest.json').version")"
+          test "$(node -p "require('./package.json').version")" = "$version" || { echo "::error::package.json has another version"; exit 1; }
+          if gh release list --limit 200 --json tagName --jq '.[].tagName' | grep -qxF "$version"; then
+            echo "Version $version already has a release."
+            exit 0
+          fi
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$version" main.js manifest.json styles.css --draft $prerelease \
+            --target "$GITHUB_SHA" --title "$version" --notes "See CHANGELOG.md."
